@@ -101,51 +101,62 @@ function getEncoder() {
 }
 
 export async function vidlinkExtract(type, tmdbId, season, episode) {
+  const log = (stage, detail = {}) => console.log("[vidlink]", JSON.stringify({ type, tmdbId: String(tmdbId), stage, ...detail }));
   try {
     const getAdv = await getEncoder();
     const enc = getAdv(String(tmdbId));
-    if (!enc) return [];
-    const api =
-      type === "tv"
-        ? `${BASE}/api/b/tv/${enc}/${season}/${episode}?multiLang=0`
-        : `${BASE}/api/b/movie/${enc}?multiLang=0`;
+    if (!enc) { log("encode-empty"); return []; }
+    const api = type === "tv"
+      ? `${BASE}/api/b/tv/${enc}/${season}/${episode}?multiLang=0`
+      : `${BASE}/api/b/movie/${enc}?multiLang=0`;
     const page = type === "tv" ? `${BASE}/tv/${tmdbId}/${season}/${episode}` : `${BASE}/movie/${tmdbId}`;
-    const r = await fetch(api, {
-      headers: { "User-Agent": UA, Referer: page, "X-Playback-Environment": "standard" },
-    });
+    const r = await fetch(api, { headers: { "User-Agent": UA, Referer: page, "X-Playback-Environment": "standard" } });
     if (!r.ok) throw new Error(`api HTTP ${r.status}`);
-    const stream = (await r.json())?.stream;
-    if (!stream) return [];
+    const payload = await r.json();
+    const stream = payload?.stream;
+    if (!stream) { log("stream-missing", { responseKeys: Object.keys(payload || {}) }); return []; }
 
     const base = { provider: "vidlink", providerName: "VidLink" };
-    // The MovieBox CDN (*.hakunaymatata.com) answers 428 to browser UAs and 429 whenever a
-    // Referer header is present at all, so the proxy must send a non-browser UA and no Referer
-    // (null = "don't send"). Most of its files are HEVC, which only plays where the browser decodes h265.
-    const withHeaders = (url, h, codec) => {
+    const withHeaders = (url, h = {}, codec) => {
       const out = /^(hevc|h265|hvc1|hev1)$/i.test(codec || "") ? { providerName: "VidLink (HEVC)" } : {};
-      if (/\.hakunaymatata\.com$/.test(new URL(url).hostname)) {
+      if (/\.hakunaymatata\.com$/i.test(new URL(url).hostname)) {
         return { ...out, headers: { ...h, "User-Agent": "okhttp/4.12.0", Referer: null } };
       }
-      return h && Object.keys(h).length ? { ...out, headers: h } : out;
+      return Object.keys(h).length ? { ...out, headers: h } : out;
     };
+    let results = [];
     if (stream.type === "hls" && stream.playlist) {
-      return [{ ...base, url: stream.playlist, type: "hls", ...withHeaders(stream.playlist, stream.headers) }];
+      results = [{ ...base, url: stream.playlist, type: "hls", ...withHeaders(stream.playlist, stream.headers || {}) }];
+    } else {
+      // Movie responses can expose the quality map either on stream.qualities or
+      // under a nested file object; normalize without changing the public stream shape.
+      const qualities = stream.qualities || stream.file?.qualities || payload?.qualities;
+      if (qualities && typeof qualities === "object") {
+        results = Object.entries(qualities)
+          .filter(([, q]) => typeof q === "string" || q?.url)
+          .map(([quality, value]) => {
+            const v = typeof value === "string" ? { url: value } : value;
+            const url = v.url;
+            return {
+              ...base, url, type: "file",
+              quality: /^\d+$/.test(quality) ? `${quality}p` : quality,
+              ...withHeaders(url, { ...(stream.headers || {}), ...(v.headers || {}) }, v.codecName || v.codec),
+            };
+          })
+          .filter((s) => s.url)
+          .sort((a, b) => (parseInt(b.quality) || 0) - (parseInt(a.quality) || 0));
+      }
+      if (!results.length && stream.url) {
+        results = [{ ...base, url: stream.url, type: stream.type === "file" ? "file" : "hls", ...withHeaders(stream.url, stream.headers || {}, stream.codecName) }];
+      }
     }
-    if (stream.type === "file" && stream.qualities) {
-      return Object.entries(stream.qualities)
-        .filter(([, q]) => q?.url)
-        .sort(([a], [b]) => (parseInt(b) || 0) - (parseInt(a) || 0))
-        .map(([q, v]) => ({
-          ...base,
-          url: v.url,
-          type: "file",
-          quality: /^\d+$/.test(q) ? `${q}p` : q,
-          ...withHeaders(v.url, { ...stream.headers, ...v.headers }, v.codecName),
-        }));
-    }
-    return [];
+    log(results.length ? "streams-extracted" : "unsupported-stream-shape", {
+      streamType: stream.type, streamKeys: Object.keys(stream), qualityKeys: Object.keys(stream.qualities || stream.file?.qualities || {}),
+      count: results.length,
+    });
+    return results;
   } catch (e) {
-    console.log("[vidlink] error:", e.message);
+    log("extract-error", { error: e.message });
     return [];
   }
 }
