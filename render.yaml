@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: movies-x8rr
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/sources
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 3000
+      - key: TMDB_API_KEY
+        sync: false
