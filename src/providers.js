@@ -232,6 +232,39 @@ export function childUrl(ref, base, token) {
   return abs;
 }
 
+// Movie-only master-playlist expansion. Keep the original master URL and add
+// resolution-specific child playlists as independent entries; TV behavior is untouched.
+async function expandMovieHls(stream) {
+  if (stream.type !== "hls") return [stream];
+  try {
+    const r = await fetch(stream.url, { headers: upstreamHeaders(stream.url, stream.headers) , signal: AbortSignal.timeout(CHECK_TIMEOUT) });
+    if (!r.ok) return [stream];
+    const body = await r.text();
+    if (!body.trimStart().startsWith("#EXTM3U") || !body.includes("#EXT-X-STREAM-INF")) return [stream];
+    const lines = body.split(/\r?\n/);
+    const variants = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
+      const next = lines.slice(i + 1).map((v) => v.trim()).find(Boolean);
+      if (!next || next.startsWith("#")) continue;
+      const resolution = line.match(/RESOLUTION=\d+x(\d+)/i)?.[1];
+      const bandwidth = Number(line.match(/BANDWIDTH=(\d+)/i)?.[1] || 0);
+      const quality = resolution ? `${resolution}p` : bandwidth ? `${Math.round(bandwidth / 1000)}kbps` : undefined;
+      variants.push({
+        ...stream, url: childUrl(next, r.url || stream.url, new URL(stream.url).searchParams.get("token")),
+        ...(quality ? { quality } : {}), type: "hls",
+      });
+    }
+    const unique = new Map();
+    for (const v of variants) unique.set(v.url, v);
+    return [stream, ...[...unique.values()].sort((a,b) => (parseInt(b.quality)||0)-(parseInt(a.quality)||0))];
+  } catch (e) {
+    console.log("[movie:hls-discovery]", JSON.stringify({ provider: stream.provider, error: e.message }));
+    return [stream];
+  }
+}
+
 async function looksLikeMedia(r) {
   if (!r.ok || !r.body) return false;
   const reader = r.body.getReader();
@@ -304,15 +337,18 @@ export async function scrapeAll(type, tmdbId, season, episode, tasks = PROVIDERS
     withTimeout(
       Promise.resolve()
         .then(() => p.extract(type, tmdbId, season, episode))
-        .then((streams) =>
-          Promise.all(
-            streams.map(async (s, j) => {
-              slots[i][j] = (await isAlive(s)) && s;
-              if (slots[i][j]) onLive();
-            }),
-          ),
-        )
-        .catch(() => {}),
+        .then(async (rawStreams) => {
+          let streams = rawStreams || [];
+          if (type === "movie") streams = (await Promise.all(streams.map(expandMovieHls))).flat();
+          console.log("[provider:extract]", JSON.stringify({ type, tmdbId: String(tmdbId), provider: p.id, count: streams.length }));
+          await Promise.all(streams.map(async (s, j) => {
+            const alive = await isAlive(s);
+            slots[i][j] = alive && s;
+            if (alive) onLive();
+            else console.log("[provider:validation-failed]", JSON.stringify({ type, tmdbId: String(tmdbId), provider: p.id, url: s.url, streamType: s.type, quality: s.quality || null }));
+          }));
+        })
+        .catch((e) => console.log("[provider:extract-error]", JSON.stringify({ type, tmdbId: String(tmdbId), provider: p.id, error: e.message }))),
       p.timeout ?? PROVIDER_TIMEOUT,
     ),
   );
