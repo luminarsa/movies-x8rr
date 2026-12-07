@@ -57,12 +57,22 @@ function collectEmbeds(tasks) {
 async function buildMedia(type, tmdbId, season, episode) {
   if (type === "movie") {
     const d = await tmdb(`/movie/${tmdbId}`, { append_to_response: "external_ids" });
+    const releaseYear = d.release_date ? Number(d.release_date.slice(0, 4)) : undefined;
+    const imdbId = d.imdb_id || d.external_ids?.imdb_id || undefined;
+    if (!d.id || !(d.title || d.original_title)) {
+      throw new Error(`TMDB movie metadata incomplete for ${tmdbId}`);
+    }
+    console.log("[pstream:movie-metadata]", JSON.stringify({
+      requestedTmdbId: String(tmdbId), resolvedTmdbId: String(d.id),
+      title: d.title || d.original_title, releaseDate: d.release_date || null,
+      releaseYear: Number.isFinite(releaseYear) ? releaseYear : null, imdbId: imdbId || null,
+    }));
     return {
       type: "movie",
-      title: d.title,
-      releaseYear: new Date(d.release_date).getFullYear(),
+      title: d.title || d.original_title,
+      releaseYear: Number.isFinite(releaseYear) ? releaseYear : undefined,
       tmdbId: String(d.id),
-      imdbId: d.imdb_id || d.external_ids?.imdb_id || undefined,
+      imdbId,
     };
   }
   const [show, seasonData] = await Promise.all([
@@ -134,7 +144,8 @@ export function pstreamTasks(type) {
         mediaP ??= buildMedia(type, tmdbId, season, episode);
         try {
           return await runSource(s, await mediaP);
-        } catch {
+        } catch (e) {
+          console.log("[pstream:source-error]", JSON.stringify({ source: s.id, mediaType, error: e.message }));
           return [];
         }
       },
