@@ -171,12 +171,12 @@ async function vidsrcExtract(type, tmdbId, season, episode) {
 }
 
 // a single slow provider must not hold up the response
-const PROVIDER_TIMEOUT = 10000;
+const PROVIDER_TIMEOUT = 15000;
 // Return shortly after the first verified source while allowing parallel providers
 // a small window to contribute alternatives.
 const GRACE_AFTER_FIRST = 2500;
 const HARD_DEADLINE = 12000;
-const CHECK_TIMEOUT = 4000;
+const CHECK_TIMEOUT = 5000;
 // smaller than any real media segment; dead hosts often swap segments for 1x1 PNGs
 const MIN_SEGMENT_BYTES = 1024;
 
