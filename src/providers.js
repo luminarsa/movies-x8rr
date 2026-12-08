@@ -345,7 +345,7 @@ export async function scrapeAll(type, tmdbId, season, episode, tasks = PROVIDERS
             type, tmdbId: String(tmdbId), provider: p.id, count: streams.length
           }));
 
-          await Promise.all(streams.map(async (stream) => {
+          await Promise.all(streams.map(async (stream, streamIndex) => {
             let expanded = type === "movie" ? await expandMovieHls(stream) : [stream];
             // A master playlist and all its quality-specific child playlists share
             // one origin. Validate the master path once (including a real segment),
@@ -361,7 +361,7 @@ export async function scrapeAll(type, tmdbId, season, episode, tasks = PROVIDERS
                   ))).filter(Boolean)
                 : [];
             if (accepted.length) {
-              slots[i].push(...accepted);
+              slots[i][streamIndex] = accepted;
               onLive();
             }
             if (!alive && !accepted.length) {
@@ -379,7 +379,7 @@ export async function scrapeAll(type, tmdbId, season, episode, tasks = PROVIDERS
     ),
   );
 
-  const collect = () => slots.flatMap((s) => s);
+  const collect = () => slots.flatMap((s) => s.flatMap((group) => group || []));
   if (onSettled) Promise.all(pending).then(() => onSettled(collect()));
 
   await new Promise((resolve) => {
