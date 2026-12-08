@@ -171,11 +171,12 @@ async function vidsrcExtract(type, tmdbId, season, episode) {
 }
 
 // a single slow provider must not hold up the response
-const PROVIDER_TIMEOUT = 15000;
-// once something is found, wait this much longer for the rest
-const GRACE_AFTER_FIRST = 6000;
-const HARD_DEADLINE = 18000;
-const CHECK_TIMEOUT = 6000;
+const PROVIDER_TIMEOUT = 10000;
+// Return shortly after the first verified source while allowing parallel providers
+// a small window to contribute alternatives.
+const GRACE_AFTER_FIRST = 2500;
+const HARD_DEADLINE = 12000;
+const CHECK_TIMEOUT = 4000;
 // smaller than any real media segment; dead hosts often swap segments for 1x1 PNGs
 const MIN_SEGMENT_BYTES = 1024;
 
@@ -330,7 +331,8 @@ async function isAlive(stream) {
 // hold back the rest of its provider. Returns early once the grace window after the
 // first live stream passes; onSettled gets the full set when the stragglers finish.
 export async function scrapeAll(type, tmdbId, season, episode, tasks = PROVIDERS, onSettled) {
-  // slots[task][stream]: the stream once verified, false once it failed, undefined while checking
+  // Each provider writes into its own slot as soon as a stream is verified. This
+  // lets the first playable source start the response grace timer immediately.
   const slots = tasks.map(() => []);
   let onLive = () => {};
   const pending = tasks.map((p, i) =>
@@ -338,22 +340,46 @@ export async function scrapeAll(type, tmdbId, season, episode, tasks = PROVIDERS
       Promise.resolve()
         .then(() => p.extract(type, tmdbId, season, episode))
         .then(async (rawStreams) => {
-          let streams = rawStreams || [];
-          if (type === "movie") streams = (await Promise.all(streams.map(expandMovieHls))).flat();
-          console.log("[provider:extract]", JSON.stringify({ type, tmdbId: String(tmdbId), provider: p.id, count: streams.length }));
-          await Promise.all(streams.map(async (s, j) => {
-            const alive = await isAlive(s);
-            slots[i][j] = alive && s;
-            if (alive) onLive();
-            else console.log("[provider:validation-failed]", JSON.stringify({ type, tmdbId: String(tmdbId), provider: p.id, url: s.url, streamType: s.type, quality: s.quality || null }));
+          const streams = rawStreams || [];
+          console.log("[provider:extract]", JSON.stringify({
+            type, tmdbId: String(tmdbId), provider: p.id, count: streams.length
+          }));
+
+          await Promise.all(streams.map(async (stream) => {
+            let expanded = type === "movie" ? await expandMovieHls(stream) : [stream];
+            // A master playlist and all its quality-specific child playlists share
+            // one origin. Validate the master path once (including a real segment),
+            // then expose its discovered quality variants without repeating the
+            // same multi-request liveness walk for every resolution.
+            const hasVariants = type === "movie" && expanded.length > 1;
+            const alive = await isAlive(stream);
+            const accepted = alive
+              ? expanded
+              : hasVariants
+                ? (await Promise.all(expanded.slice(1).map(async (variant) =>
+                    (await isAlive(variant)) ? variant : null
+                  ))).filter(Boolean)
+                : [];
+            if (accepted.length) {
+              slots[i].push(...accepted);
+              onLive();
+            }
+            if (!alive && !accepted.length) {
+              console.log("[provider:validation-failed]", JSON.stringify({
+                type, tmdbId: String(tmdbId), provider: p.id, url: stream.url,
+                streamType: stream.type, quality: stream.quality || null
+              }));
+            }
           }));
         })
-        .catch((e) => console.log("[provider:extract-error]", JSON.stringify({ type, tmdbId: String(tmdbId), provider: p.id, error: e.message }))),
+        .catch((e) => console.log("[provider:extract-error]", JSON.stringify({
+          type, tmdbId: String(tmdbId), provider: p.id, error: e.message
+        }))),
       p.timeout ?? PROVIDER_TIMEOUT,
     ),
   );
 
-  const collect = () => slots.flatMap((s) => s.filter(Boolean));
+  const collect = () => slots.flatMap((s) => s);
   if (onSettled) Promise.all(pending).then(() => onSettled(collect()));
 
   await new Promise((resolve) => {
