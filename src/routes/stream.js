@@ -57,22 +57,42 @@ router.get("/tv/:id/season/:season", async (req, res) => {
 const CACHE_TTL = 20 * 60 * 1000;
 const CACHE_MAX = 200;
 const cache = new Map();
+const inflight = new Map();
 
 async function scrape(type, tmdbId, season, episode) {
   const key = [type, tmdbId, season, episode].join(":");
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL) return hit.streams;
-
-  const store = (streams) => {
-    if (!streams.length) return;
+  if (hit && Date.now() - hit.at < CACHE_TTL) {
+    // Refresh insertion order so frequently played titles stay in the bounded cache.
     cache.delete(key);
-    cache.set(key, { at: Date.now(), streams });
-    if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
-  };
-  const tasks = [...PROVIDERS, ...pstreamTasks(type)];
-  const streams = await scrapeAll(type, tmdbId, season, episode, tasks, store);
-  store(streams);
-  return streams;
+    cache.set(key, hit);
+    console.log("[stream-cache] hit", key);
+    return hit.streams;
+  }
+  if (inflight.has(key)) {
+    console.log("[stream-cache] coalesced", key);
+    return inflight.get(key);
+  }
+
+  const run = (async () => {
+    const store = (streams) => {
+      if (!streams.length) return;
+      cache.delete(key);
+      cache.set(key, { at: Date.now(), streams });
+      if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+    };
+    const tasks = [...PROVIDERS, ...pstreamTasks(type)];
+    const streams = await scrapeAll(type, tmdbId, season, episode, tasks, store);
+    store(streams);
+    return streams;
+  })();
+
+  inflight.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (inflight.get(key) === run) inflight.delete(key);
+  }
 }
 
 router.get("/stream/movie/:tmdbId", async (req, res) => {
