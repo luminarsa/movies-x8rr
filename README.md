@@ -41,6 +41,13 @@ runs on port 3000 by default.
 - `GET /api/proxy?url=&headers=` — CORS proxy for playback (rewrites m3u8 segment/key URLs, forwards a stream's required `headers` JSON — a `null` value drops that default header — supports Range for mp4 seeking)
 - `GET /api/sources` — list available scraping providers
 
+- `GET /api/stream/movie/:tmdbId/events` — incremental Server-Sent Events (SSE) stream results for a movie.
+- `GET /api/stream/tv/:tmdbId/:season/:episode/events` — incremental SSE stream results for a TV episode.
+
+The SSE endpoints are additive; the existing JSON streaming endpoints remain unchanged. They emit `request_started`, one `resolver_result` event as each resolver finishes validation (including an empty `streams` array when it found no playable streams), then `complete`. Unexpected request-level failures emit `stream_error`. A heartbeat comment is sent every 15 seconds. Results include resolver identity, completion sequence/progress, and the same stream objects used by the JSON endpoint. Successful results are cached for 20 minutes.
+
+Use a fetch-based SSE reader when custom authorization headers are needed; native browser `EventSource` does not support custom request headers.
+
 ### TMDB
 
 - `GET /api/search/:type?query=` — search (movie, tv, multi)
