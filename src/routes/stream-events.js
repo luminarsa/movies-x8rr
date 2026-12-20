@@ -2,6 +2,7 @@ import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { PROVIDERS, scrapeAll } from "../providers.js";
 import { pstreamTasks } from "../pstream.js";
+import { formatSseEvent, formatSseHeartbeat } from "../sse.js";
 
 const router = Router();
 const CACHE_TTL = 20 * 60 * 1000;
