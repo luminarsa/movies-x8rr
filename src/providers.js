@@ -330,7 +330,7 @@ async function isAlive(stream) {
 // Streams count as soon as their own liveness check passes, so one slow host doesn't
 // hold back the rest of its provider. Returns early once the grace window after the
 // first live stream passes; onSettled gets the full set when the stragglers finish.
-export async function scrapeAll(type, tmdbId, season, episode, tasks = PROVIDERS, onSettled) {
+export async function scrapeAll(type, tmdbId, season, episode, tasks = PROVIDERS, onSettled, onResolverSettled, waitForAll = false) {
   // Each provider writes into its own slot as soon as a stream is verified. This
   // lets the first playable source start the response grace timer immediately.
   const slots = tasks.map(() => []);
@@ -376,11 +376,28 @@ export async function scrapeAll(type, tmdbId, season, episode, tasks = PROVIDERS
           type, tmdbId: String(tmdbId), provider: p.id, error: e.message
         }))),
       p.timeout ?? PROVIDER_TIMEOUT,
-    ),
+    ).then(() => {
+      if (onResolverSettled) {
+        try {
+          onResolverSettled({
+            resolverId: p.id,
+            resolverName: p.name || p.id,
+            streams: slots[i].flatMap((group) => group || []),
+          });
+        } catch (error) {
+          console.log("[provider:result-callback-error]", error.message);
+        }
+      }
+    }),
   );
 
   const collect = () => slots.flatMap((s) => s.flatMap((group) => group || []));
   if (onSettled) Promise.all(pending).then(() => onSettled(collect()));
+
+  if (waitForAll) {
+    await Promise.all(pending);
+    return collect();
+  }
 
   await new Promise((resolve) => {
     let grace = null;
