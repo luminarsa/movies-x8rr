@@ -4,6 +4,7 @@ import cors from "cors";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import streamRoutes from "./routes/stream.js";
+import streamEventRoutes from "./routes/stream-events.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -16,6 +17,7 @@ const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || "0.0.0.0";
 
 app.use("/api", streamRoutes);
+app.use("/api", streamEventRoutes);
 
 app.listen(PORT, HOST, () => {
   console.log(`movies-api listening on ${HOST}:${PORT}`);
