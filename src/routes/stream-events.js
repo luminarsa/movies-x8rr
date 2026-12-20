@@ -15,7 +15,7 @@ function cacheKey(type, tmdbId, season, episode) {
 
 function writeEvent(res, event, payload) {
   if (res.destroyed || res.writableEnded) return false;
-  res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+  res.write(formatSseEvent(event, payload));
   return true;
 }
 
@@ -84,7 +84,7 @@ async function streamSources(res, type, tmdbId, season, episode) {
   });
 
   const heartbeat = setInterval(() => {
-    if (!res.destroyed && !res.writableEnded) res.write(": heartbeat\n\n");
+    if (!res.destroyed && !res.writableEnded) res.write(formatSseHeartbeat());
   }, 15000);
 
   try {
