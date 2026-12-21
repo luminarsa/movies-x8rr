@@ -99,7 +99,7 @@ function convert(stream, id, name) {
     ...(Object.keys(headers).length ? { headers } : {}),
   };
   if (stream.type === "hls") return [{ ...base, url: stream.playlist, type: "hls" }];
-  if (stream.type === "file") {
+  if (stream.type === "file" || /\\.(?:mp4|m4v|webm|mkv)(?:[?#]|$)/i.test(stream.url || stream.file || "")) {
     return Object.entries(stream.qualities || {})
       .filter(([, q]) => q?.url)
       .map(([quality, q]) => ({
