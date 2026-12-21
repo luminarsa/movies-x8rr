@@ -31,7 +31,6 @@ function publicBaseUrl(req) {
  */
 export function withResolverProxyUrls(streams, req) {
   const base = publicBaseUrl(req);
-  if (!base) return streams;
   return (Array.isArray(streams) ? streams : []).map((stream) => {
     if (!stream || typeof stream !== "object" || typeof stream.url !== "string") return stream;
     const directUrl = stream.url.trim();
@@ -42,7 +41,10 @@ export function withResolverProxyUrls(streams, req) {
     const headers = Object.fromEntries(Object.entries(suppliedHeaders).filter(([key, value]) =>
       !BLOCKED_HEADERS.has(key.toLowerCase()) && (typeof value === "string" || value === null)));
     const existingProxy = stream.resolver_proxy_url || stream.proxy_url || stream.proxyUrl;
-    if (stream.skipProxy === true || stream.skip_proxy === true) return stream;
+    const detectedType = inferMediaType(directUrl, stream.type);
+    if (stream.skipProxy === true || stream.skip_proxy === true || !base) {
+      return { ...stream, ...(detectedType ? { type: detectedType } : {}) };
+    }
     const proxyUrl = typeof existingProxy === "string" && existingProxy.trim()
       ? existingProxy.trim()
       : (() => {
@@ -55,7 +57,7 @@ export function withResolverProxyUrls(streams, req) {
     );
     return {
       ...stream,
-      ...(inferMediaType(directUrl, stream.type) ? { type: inferMediaType(directUrl, stream.type) } : {}),
+      ...(detectedType ? { type: detectedType } : {}),
       proxy_url: proxyUrl,
       resolver_proxy_url: proxyUrl,
       requires_proxy: requiresProxy,
