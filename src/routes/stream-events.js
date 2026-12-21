@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { PROVIDERS, scrapeAll } from "../providers.js";
 import { pstreamTasks } from "../pstream.js";
 import { formatSseEvent, formatSseHeartbeat } from "../sse.js";
+import { withResolverProxyUrls } from "../proxy-url.js";
 
 const router = Router();
 const CACHE_TTL = 20 * 60 * 1000;
@@ -19,7 +20,8 @@ function writeEvent(res, event, payload) {
   return true;
 }
 
-function sendCachedResults(res, requestId, streams, totalResolvers) {
+function sendCachedResults(res, req, requestId, streams, totalResolvers) {
+  streams = withResolverProxyUrls(streams, req);
   const groups = new Map();
   for (const stream of streams) {
     const id = stream.provider || "unknown";
@@ -51,7 +53,7 @@ function sendCachedResults(res, requestId, streams, totalResolvers) {
   });
 }
 
-async function streamSources(res, type, tmdbId, season, episode) {
+async function streamSources(req, res, type, tmdbId, season, episode) {
   const requestId = randomUUID();
   const key = cacheKey(type, tmdbId, season, episode);
   const hit = cache.get(key);
@@ -63,7 +65,7 @@ async function streamSources(res, type, tmdbId, season, episode) {
       requestId, type, tmdbId: String(tmdbId), season, episode,
       totalResolvers: tasks.length, cached: true,
     });
-    sendCachedResults(res, requestId, hit.streams, tasks.length);
+    sendCachedResults(res, req, requestId, hit.streams, tasks.length);
     return;
   }
 
@@ -110,7 +112,7 @@ async function streamSources(res, type, tmdbId, season, episode) {
           sequence: completedResolvers,
           completedResolvers,
           totalResolvers,
-          streams: resolverStreams,
+          streams: withResolverProxyUrls(resolverStreams, req),
         });
       },
       true,
@@ -147,7 +149,7 @@ function handle(type) {
     res.flushHeaders?.();
 
     const { tmdbId, season, episode } = req.params;
-    await streamSources(res, type, tmdbId, season, episode);
+    await streamSources(req, res, type, tmdbId, season, episode);
   };
 }
 
