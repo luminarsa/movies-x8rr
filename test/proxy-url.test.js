@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { inferMediaType, withResolverProxyUrls } from "../src/proxy-url.js";
+import { inferMediaType, isProviderProxyUrl, withResolverProxyUrls } from "../src/proxy-url.js";
 
 const originalBase = process.env.PUBLIC_BASE_URL;
 
@@ -76,4 +76,33 @@ test("does not guess a container for opaque stream URLs", () => {
   expect(inferMediaType("https://host.example/stream/s/opaque", "file")).toBeUndefined();
   expect(inferMediaType("https://host.example/movie.webm", "mp4")).toBe("webm");
   expect(inferMediaType("https://host.example/movie.mkv", "mp4")).toBe("mkv");
+});
+
+test("passes provider-owned proxy URLs through without wrapping them in X8RR", () => {
+  delete process.env.PUBLIC_BASE_URL;
+  const providerUrl = "https://www.chillflix.pw/api/cinepro/proxy?px=abc";
+  const [stream] = withResolverProxyUrls([{
+    url: providerUrl,
+    request_headers: { Referer: "https://www.chillflix.pw/" },
+  }], request());
+
+  expect(isProviderProxyUrl(providerUrl)).toBe(true);
+  expect(stream.url).toBe(providerUrl);
+  expect(stream.proxy_url).toBeNull();
+  expect(stream.resolver_proxy_url).toBeNull();
+  expect(stream.requires_proxy).toBe(false);
+  expect(stream.skipProxy).toBe(true);
+});
+
+test("uses an upstream provider proxy field as the playback URL instead of wrapping the CDN URL", () => {
+  const providerUrl = "https://provider.example/api/proxy?id=123";
+  const [stream] = withResolverProxyUrls([{
+    url: "https://cdn.example/video.m3u8",
+    proxy_url: providerUrl,
+  }], request());
+
+  expect(stream.url).toBe(providerUrl);
+  expect(stream.original_url).toBe("https://cdn.example/video.m3u8");
+  expect(stream.proxy_url).toBeNull();
+  expect(stream.requires_proxy).toBe(false);
 });
