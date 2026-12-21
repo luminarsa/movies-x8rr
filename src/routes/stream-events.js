@@ -12,7 +12,7 @@ const cache = new Map();
 const PROXY_PUBLIC_BASE = (
   process.env.PUBLIC_BASE_URL || process.env.MOVIES_X8RR_PUBLIC_URL ||
   "https://movies-x8rr-d4zn.onrender.com"
-).replace(/\\/+$/, "");
+).replace(/\/+$/, "");
 
 function withResolverProxy(stream) {
   if (!stream || typeof stream !== "object" || !stream.url || stream.skipProxy) return stream;
