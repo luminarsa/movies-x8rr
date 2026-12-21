@@ -1,7 +1,6 @@
 import { Router } from "express";
-import { Readable } from "stream";
 import { tmdb } from "../tmdb.js";
-import { PROVIDERS, childUrl, scrapeAll, upstreamHeaders } from "../providers.js";
+import { PROVIDERS, scrapeAll } from "../providers.js";
 import { listPstream, pstreamTasks } from "../pstream.js";
 import { withResolverProxyUrls } from "../proxy-url.js";
 
@@ -113,108 +112,20 @@ router.get("/stream/tv/:tmdbId/:season/:episode", async (req, res) => {
   }
 });
 
-const BLOCKED_HEADERS = new Set(["host", "content-length", "connection", "range"]);
-const PASS_HEADERS = ["content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag"];
-const MAX_CHUNK = 8 * 1024 * 1024;
-
-// A stream's `headers` are sent on every upstream request; a null value removes a
-// default header instead (some CDNs reject any Referer at all).
-function parseHeaders(raw) {
-  if (!raw) return {};
-  try {
-    const h = JSON.parse(raw);
-    return Object.fromEntries(
-      Object.entries(h).filter(
-        ([k, v]) => (typeof v === "string" || v === null) && !BLOCKED_HEADERS.has(k.toLowerCase()),
-      ),
-    );
-  } catch {
-    return {};
-  }
-}
-
-// Media proxy is owned by X8RR. It streams bytes and preserves range semantics.
+// Media proxying is disabled. X8RR only returns upstream provider URLs.
 router.options("/proxy", (_req, res) => {
   res.set({
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
     "Access-Control-Allow-Headers": "Range, Content-Type, Authorization",
-    "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range, Content-Type",
     "Access-Control-Max-Age": "86400",
   }).status(204).end();
 });
 
-router.get("/proxy", async (req, res) => {
-  const url = req.query.url;
-  if (!url) return res.status(400).json({ error: "url required" });
-
-  const ac = new AbortController();
-  res.on("close", () => ac.abort());
-
-  try {
-    const headers = upstreamHeaders(url, parseHeaders(req.query.headers));
-    // Bun's fetch buffers bodies without backpressure, so an open-ended range on a
-    // multi-GB mp4 would pull the whole file into RAM — serve it in bounded chunks
-    const range = req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
-    if (range) {
-      const start = Number(range[1]);
-      const end = range[2] ? Math.min(Number(range[2]), start + MAX_CHUNK - 1) : start + MAX_CHUNK - 1;
-      headers.Range = `bytes=${start}-${end}`;
-    } else if (req.headers.range) {
-      headers.Range = req.headers.range;
-    }
-
-    const r = await fetch(url, { headers, signal: ac.signal });
-    if (!r.ok) return res.status(r.status).end();
-
-    const ct = r.headers.get("content-type") || "";
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Expose-Headers", "Accept-Ranges, Content-Length, Content-Range, Content-Type, ETag, Last-Modified");
-
-    // many hosts serve playlists without .m3u8 or an mpegurl type, so sniff the first bytes
-    const reader = r.body?.getReader();
-    const first = reader ? await reader.read() : { done: true };
-    const head = first.value ? new TextDecoder().decode(first.value.subarray(0, 16)) : "";
-    const isPlaylist = ct.includes("mpegurl") || head.trimStart().startsWith("#EXTM3U");
-
-    if (isPlaylist) {
-      const chunks = first.value ? [first.value] : [];
-      for (let c = await reader.read(); !c.done; c = await reader.read()) chunks.push(c.value);
-      let text = new TextDecoder().decode(Buffer.concat(chunks));
-      const hostToken = new URL(url).searchParams.get("token");
-      const hq = req.query.headers ? `&headers=${encodeURIComponent(req.query.headers)}` : "";
-      const wrap = (ref) =>
-        `/api/proxy?url=${encodeURIComponent(childUrl(ref, r.url || url, hostToken))}${hq}`;
-      text = text
-        .replace(/^(?!#)(\S+)$/gm, (line) => wrap(line))
-        .replace(/URI="([^"]+)"/g, (_m, ref) => `URI="${wrap(ref)}"`);
-      res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
-      return res.send(text);
-    }
-
-    res.status(r.status);
-    // Do not forward Content-Disposition: attachment; native media elements need
-    // an inline media response, and the upstream value may describe a download.
-    for (const h of PASS_HEADERS) {
-      const v = r.headers.get(h);
-      if (v) res.setHeader(h, v);
-    }
-    if (!ct) res.setHeader("Content-Type", "application/octet-stream");
-    if (first.done) return res.end();
-    res.write(first.value);
-    const rest = new ReadableStream({
-      async pull(ctrl) {
-        const c = await reader.read();
-        c.done ? ctrl.close() : ctrl.enqueue(c.value);
-      },
-      cancel: () => reader.cancel(),
-    });
-    Readable.fromWeb(rest).on("error", () => res.destroy()).pipe(res);
-  } catch (e) {
-    if (!res.headersSent) res.status(500).json({ error: e.message });
-    else res.destroy();
-  }
+router.get("/proxy", (_req, res) => {
+  res.status(410).json({
+    error: "X8RR no longer provides a media proxy. Use the direct URL and any proxy URL returned by the upstream source.",
+  });
 });
-
 
 export default router;
