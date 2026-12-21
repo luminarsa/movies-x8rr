@@ -22,7 +22,7 @@ export function isProviderProxyUrl(value, ownBaseUrl = '') {
     if (ownBaseUrl) {
       try { if (parsed.origin === new URL(ownBaseUrl).origin) return false; } catch {}
     }
-    return /(?:^|\\/)proxy(?:\\/|$)/i.test(parsed.pathname);
+    return parsed.pathname.toLowerCase().split('/').includes('proxy');
   } catch { return false; }
 }
 
