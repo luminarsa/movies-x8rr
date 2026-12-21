@@ -82,7 +82,7 @@ async function scrape(type, tmdbId, season, episode) {
       if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
     };
     const tasks = [...PROVIDERS, ...pstreamTasks(type)];
-    const streams = await scrapeAll(type, tmdbId, season, episode, tasks, store);
+    const streams = (await scrapeAll(type, tmdbId, season, episode, tasks, store)).map(withResolverProxy);
     store(streams);
     return streams;
   })();
@@ -115,6 +115,22 @@ router.get("/stream/tv/:tmdbId/:season/:episode", async (req, res) => {
 const BLOCKED_HEADERS = new Set(["host", "content-length", "connection", "range"]);
 const PASS_HEADERS = ["content-type", "content-length", "content-range", "accept-ranges"];
 const MAX_CHUNK = 8 * 1024 * 1024;
+
+const PROXY_PUBLIC_BASE = (
+  process.env.PUBLIC_BASE_URL || process.env.MOVIES_X8RR_PUBLIC_URL ||
+  "https://movies-x8rr-d4zn.onrender.com"
+).replace(/\/+$/, "");
+
+function withResolverProxy(stream) {
+  if (!stream || typeof stream !== "object" || !stream.url || stream.skipProxy) return stream;
+  if (stream.proxy_url || stream.proxyUrl) return stream;
+  const params = new URLSearchParams({ url: stream.url });
+  if (stream.headers && typeof stream.headers === "object" && Object.keys(stream.headers).length) {
+    params.set("headers", JSON.stringify(stream.headers));
+  }
+  return { ...stream, proxy_url: `${PROXY_PUBLIC_BASE}/api/proxy?${params.toString()}` };
+}
+
 
 // A stream's `headers` are sent on every upstream request; a null value removes a
 // default header instead (some CDNs reject any Referer at all).
