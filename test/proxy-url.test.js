@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { withResolverProxyUrls } from "../src/proxy-url.js";
+import { inferMediaType, withResolverProxyUrls } from "../src/proxy-url.js";
 
 const originalBase = process.env.PUBLIC_BASE_URL;
 
@@ -55,4 +55,25 @@ test("preserves an existing resolver proxy URL", () => {
     proxy_url: existing,
   }], request());
   expect(stream.proxy_url).toBe(existing);
+});
+
+
+test("uses request_headers and infers the real container from the URL", () => {
+  delete process.env.PUBLIC_BASE_URL;
+  const [stream] = withResolverProxyUrls([{
+    url: "https://cdn.example/episode.m4v?token=abc",
+    type: "file",
+    request_headers: { Referer: "https://embed.example/" },
+  }], request());
+  expect(stream.type).toBe("m4v");
+  expect(stream.requires_proxy).toBe(true);
+  expect(JSON.parse(new URL(stream.proxy_url).searchParams.get("headers"))).toEqual({
+    Referer: "https://embed.example/",
+  });
+});
+
+test("does not guess a container for opaque stream URLs", () => {
+  expect(inferMediaType("https://host.example/stream/s/opaque", "file")).toBeUndefined();
+  expect(inferMediaType("https://host.example/movie.webm", "mp4")).toBe("webm");
+  expect(inferMediaType("https://host.example/movie.mkv", "mp4")).toBe("mkv");
 });
