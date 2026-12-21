@@ -9,6 +9,21 @@ const CACHE_TTL = 20 * 60 * 1000;
 const CACHE_MAX = 200;
 const cache = new Map();
 
+const PROXY_PUBLIC_BASE = (
+  process.env.PUBLIC_BASE_URL || process.env.MOVIES_X8RR_PUBLIC_URL ||
+  "https://movies-x8rr-d4zn.onrender.com"
+).replace(/\\/+$/, "");
+
+function withResolverProxy(stream) {
+  if (!stream || typeof stream !== "object" || !stream.url || stream.skipProxy) return stream;
+  if (stream.proxy_url || stream.proxyUrl) return stream;
+  const params = new URLSearchParams({ url: stream.url });
+  if (stream.headers && typeof stream.headers === "object" && Object.keys(stream.headers).length) {
+    params.set("headers", JSON.stringify(stream.headers));
+  }
+  return { ...stream, proxy_url: `${PROXY_PUBLIC_BASE}/api/proxy?${params.toString()}` };
+}
+
 function cacheKey(type, tmdbId, season, episode) {
   return [type, tmdbId, season ?? "", episode ?? ""].join(":");
 }
@@ -21,7 +36,7 @@ function writeEvent(res, event, payload) {
 
 function sendCachedResults(res, requestId, streams, totalResolvers) {
   const groups = new Map();
-  for (const stream of streams) {
+  for (const stream of streams.map(withResolverProxy)) {
     const id = stream.provider || "unknown";
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id).push(stream);
@@ -96,7 +111,7 @@ async function streamSources(res, type, tmdbId, season, episode) {
       tasks,
       (allStreams) => {
         cache.delete(key);
-        cache.set(key, { at: Date.now(), streams: allStreams });
+        cache.set(key, { at: Date.now(), streams: allStreams.map(withResolverProxy) });
         if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
       },
       ({ resolverId, resolverName, streams: resolverStreams }) => {
@@ -110,7 +125,7 @@ async function streamSources(res, type, tmdbId, season, episode) {
           sequence: completedResolvers,
           completedResolvers,
           totalResolvers,
-          streams: resolverStreams,
+          streams: resolverStreams.map(withResolverProxy),
         });
       },
       true,
