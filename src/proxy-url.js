@@ -14,6 +14,18 @@ export function inferMediaType(url, explicitType) {
   return aliases[value] || (["mp4", "m4v", "webm", "mkv", "hls", "dash"].includes(value) ? value : undefined);
 }
 
+export function isProviderProxyUrl(value, ownBaseUrl = '') {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    const parsed = new URL(value);
+    if (!["http:", "https:"].includes(parsed.protocol)) return false;
+    if (ownBaseUrl) {
+      try { if (parsed.origin === new URL(ownBaseUrl).origin) return false; } catch {}
+    }
+    return /(?:^|\\/)proxy(?:\\/|$)/i.test(parsed.pathname);
+  } catch { return false; }
+}
+
 function publicBaseUrl(req) {
   const configured = String(process.env.PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
   if (configured) return configured;
@@ -42,6 +54,22 @@ export function withResolverProxyUrls(streams, req) {
       !BLOCKED_HEADERS.has(key.toLowerCase()) && (typeof value === "string" || value === null)));
     const existingProxy = stream.resolver_proxy_url || stream.proxy_url || stream.proxyUrl;
     const detectedType = inferMediaType(directUrl, stream.type);
+    const providerProxy = isProviderProxyUrl(directUrl, base)
+      ? directUrl
+      : (isProviderProxyUrl(existingProxy, base) ? existingProxy : null);
+    if (providerProxy) {
+      return {
+        ...stream,
+        ...(providerProxy !== directUrl ? { original_url: directUrl } : {}),
+        url: providerProxy,
+        ...(detectedType ? { type: detectedType } : {}),
+        proxy_url: null,
+        resolver_proxy_url: null,
+        requires_proxy: false,
+        proxy_required: false,
+        skipProxy: true,
+      };
+    }
     if (stream.skipProxy === true || stream.skip_proxy === true || !base) {
       return { ...stream, ...(detectedType ? { type: detectedType } : {}) };
     }
