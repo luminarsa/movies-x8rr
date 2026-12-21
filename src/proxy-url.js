@@ -1,5 +1,19 @@
 const BLOCKED_HEADERS = new Set(["host", "content-length", "connection", "range"]);
 
+export function inferMediaType(url, explicitType) {
+  const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch { return ""; } })();
+  const byExtension = [
+    [".m3u8", "hls"], [".mpd", "dash"], [".mp4", "mp4"],
+    [".m4v", "m4v"], [".webm", "webm"], [".mkv", "mkv"],
+  ].find(([extension]) => path.endsWith(extension));
+  if (byExtension) return byExtension[1];
+  const value = String(explicitType || "").trim().toLowerCase();
+  const aliases = { "video/mp4": "mp4", "video/x-m4v": "m4v", "video/webm": "webm",
+    "video/x-matroska": "mkv", "application/vnd.apple.mpegurl": "hls",
+    "mpegurl": "hls", "m3u8": "hls", "mpd": "dash" };
+  return aliases[value] || (["mp4", "m4v", "webm", "mkv", "hls", "dash"].includes(value) ? value : undefined);
+}
+
 function publicBaseUrl(req) {
   const configured = String(process.env.PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
   if (configured) return configured;
@@ -17,17 +31,20 @@ function publicBaseUrl(req) {
  */
 export function withResolverProxyUrls(streams, req) {
   const base = publicBaseUrl(req);
-  if (!base) return streams;
   return (Array.isArray(streams) ? streams : []).map((stream) => {
     if (!stream || typeof stream !== "object" || typeof stream.url !== "string") return stream;
     const directUrl = stream.url.trim();
     if (!/^https?:\/\//i.test(directUrl)) return stream;
-    const headers = stream.headers && typeof stream.headers === "object" && !Array.isArray(stream.headers)
-      ? Object.fromEntries(Object.entries(stream.headers).filter(([key, value]) =>
-          !BLOCKED_HEADERS.has(key.toLowerCase()) && (typeof value === "string" || value === null)))
-      : {};
+    const suppliedHeaders = stream.headers && typeof stream.headers === "object" && !Array.isArray(stream.headers)
+      ? stream.headers
+      : (stream.request_headers && typeof stream.request_headers === "object" ? stream.request_headers : {});
+    const headers = Object.fromEntries(Object.entries(suppliedHeaders).filter(([key, value]) =>
+      !BLOCKED_HEADERS.has(key.toLowerCase()) && (typeof value === "string" || value === null)));
     const existingProxy = stream.resolver_proxy_url || stream.proxy_url || stream.proxyUrl;
-    if (stream.skipProxy === true || stream.skip_proxy === true) return stream;
+    const detectedType = inferMediaType(directUrl, stream.type);
+    if (stream.skipProxy === true || stream.skip_proxy === true || !base) {
+      return { ...stream, ...(detectedType ? { type: detectedType } : {}) };
+    }
     const proxyUrl = typeof existingProxy === "string" && existingProxy.trim()
       ? existingProxy.trim()
       : (() => {
@@ -40,6 +57,7 @@ export function withResolverProxyUrls(streams, req) {
     );
     return {
       ...stream,
+      ...(detectedType ? { type: detectedType } : {}),
       proxy_url: proxyUrl,
       resolver_proxy_url: proxyUrl,
       requires_proxy: requiresProxy,

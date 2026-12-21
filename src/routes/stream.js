@@ -114,7 +114,7 @@ router.get("/stream/tv/:tmdbId/:season/:episode", async (req, res) => {
 });
 
 const BLOCKED_HEADERS = new Set(["host", "content-length", "connection", "range"]);
-const PASS_HEADERS = ["content-type", "content-length", "content-range", "accept-ranges"];
+const PASS_HEADERS = ["content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag"];
 const MAX_CHUNK = 8 * 1024 * 1024;
 
 // A stream's `headers` are sent on every upstream request; a null value removes a
@@ -133,7 +133,17 @@ function parseHeaders(raw) {
   }
 }
 
-// Proxy endpoint — solves CORS for HLS streams
+// Media proxy is owned by X8RR. It streams bytes and preserves range semantics.
+router.options("/proxy", (_req, res) => {
+  res.set({
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+    "Access-Control-Allow-Headers": "Range, Content-Type, Authorization",
+    "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range, Content-Type",
+    "Access-Control-Max-Age": "86400",
+  }).status(204).end();
+});
+
 router.get("/proxy", async (req, res) => {
   const url = req.query.url;
   if (!url) return res.status(400).json({ error: "url required" });
@@ -159,6 +169,7 @@ router.get("/proxy", async (req, res) => {
 
     const ct = r.headers.get("content-type") || "";
     res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Expose-Headers", "Accept-Ranges, Content-Length, Content-Range, Content-Type, ETag, Last-Modified");
 
     // many hosts serve playlists without .m3u8 or an mpegurl type, so sniff the first bytes
     const reader = r.body?.getReader();
@@ -182,6 +193,8 @@ router.get("/proxy", async (req, res) => {
     }
 
     res.status(r.status);
+    // Do not forward Content-Disposition: attachment; native media elements need
+    // an inline media response, and the upstream value may describe a download.
     for (const h of PASS_HEADERS) {
       const v = r.headers.get(h);
       if (v) res.setHeader(h, v);
