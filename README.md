@@ -55,3 +55,10 @@ Use a fetch-based SSE reader when custom authorization headers are needed; nativ
 - `GET /api/movie/:id` — movie details
 - `GET /api/tv/:id` — TV show details
 - `GET /api/tv/:id/season/:season` — season episodes
+
+
+## Resolver-owned proxy URLs
+
+Every returned stream candidate keeps its original direct `url` and exposes an X8RR-owned `proxy_url` / `resolver_proxy_url` alternative through both JSON and SSE endpoints. `requires_proxy` is true when source-specific request headers must be applied by X8RR; otherwise direct playback remains preferred and the proxy URL is available as a fallback. Set `PUBLIC_BASE_URL` to the public X8RR origin when deploying behind a reverse proxy.
+
+The `/api/proxy` endpoint streams file responses (including Range requests) and rewrites HLS playlist, segment and key URLs through X8RR. MSA only forwards the returned proxy URL and never relays media.

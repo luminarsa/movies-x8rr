@@ -3,6 +3,7 @@ import { Readable } from "stream";
 import { tmdb } from "../tmdb.js";
 import { PROVIDERS, childUrl, scrapeAll, upstreamHeaders } from "../providers.js";
 import { listPstream, pstreamTasks } from "../pstream.js";
+import { withResolverProxyUrls } from "../proxy-url.js";
 
 const router = Router();
 
@@ -97,7 +98,7 @@ async function scrape(type, tmdbId, season, episode) {
 
 router.get("/stream/movie/:tmdbId", async (req, res) => {
   try {
-    res.json({ streams: await scrape("movie", req.params.tmdbId) });
+    res.json({ streams: withResolverProxyUrls(await scrape("movie", req.params.tmdbId), req) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -106,7 +107,7 @@ router.get("/stream/movie/:tmdbId", async (req, res) => {
 router.get("/stream/tv/:tmdbId/:season/:episode", async (req, res) => {
   const { tmdbId, season, episode } = req.params;
   try {
-    res.json({ streams: await scrape("tv", tmdbId, season, episode) });
+    res.json({ streams: withResolverProxyUrls(await scrape("tv", tmdbId, season, episode), req) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
