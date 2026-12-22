@@ -5,6 +5,8 @@ import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import streamRoutes from "./routes/stream.js";
 import streamEventRoutes from "./routes/stream-events.js";
+import { createServer } from "node:http";
+import { attachStreamWebSocket } from "./routes/stream-websocket.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -19,6 +21,9 @@ const HOST = process.env.HOST || "0.0.0.0";
 app.use("/api", streamRoutes);
 app.use("/api", streamEventRoutes);
 
-app.listen(PORT, HOST, () => {
+const server = createServer(app);
+attachStreamWebSocket(server);
+
+server.listen(PORT, HOST, () => {
   console.log(`movies-api listening on ${HOST}:${PORT}`);
 });
