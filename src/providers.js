@@ -330,66 +330,120 @@ async function isAlive(stream) {
 // Streams count as soon as their own liveness check passes, so one slow host doesn't
 // hold back the rest of its provider. Returns early once the grace window after the
 // first live stream passes; onSettled gets the full set when the stragglers finish.
-export async function scrapeAll(type, tmdbId, season, episode, tasks = PROVIDERS, onSettled, onResolverSettled, waitForAll = false) {
-  // Each provider writes into its own slot as soon as a stream is verified. This
-  // lets the first playable source start the response grace timer immediately.
+export async function scrapeAll(type, tmdbId, season, episode, tasks = PROVIDERS, onSettled, onResolverSettled, waitForAll = false, onResolverDiscovered) {
   const slots = tasks.map(() => []);
   let onLive = () => {};
-  const pending = tasks.map((p, i) =>
-    withTimeout(
-      Promise.resolve()
-        .then(() => p.extract(type, tmdbId, season, episode))
-        .then(async (rawStreams) => {
-          const streams = rawStreams || [];
-          console.log("[provider:extract]", JSON.stringify({
-            type, tmdbId: String(tmdbId), provider: p.id, count: streams.length
-          }));
 
-          await Promise.all(streams.map(async (stream, streamIndex) => {
-            let expanded = type === "movie" ? await expandMovieHls(stream) : [stream];
-            // A master playlist and all its quality-specific child playlists share
-            // one origin. Validate the master path once (including a real segment),
-            // then expose its discovered quality variants without repeating the
-            // same multi-request liveness walk for every resolution.
-            const hasVariants = type === "movie" && expanded.length > 1;
-            const alive = await isAlive(stream);
-            const accepted = alive
-              ? expanded
-              : hasVariants
-                ? (await Promise.all(expanded.slice(1).map(async (variant) =>
-                    (await isAlive(variant)) ? variant : null
-                  ))).filter(Boolean)
-                : [];
-            if (accepted.length) {
-              slots[i][streamIndex] = accepted;
-              onLive();
-            }
-            if (!alive && !accepted.length) {
-              console.log("[provider:validation-failed]", JSON.stringify({
-                type, tmdbId: String(tmdbId), provider: p.id, url: stream.url,
-                streamType: stream.type, quality: stream.quality || null
-              }));
-            }
+  const pending = tasks.map((p, i) => (async () => {
+    const resolverStartedAt = Date.now();
+    let discoveredAt = null;
+    let rawStreams = [];
+
+    try {
+      // Bound resolver extraction separately. Once URLs are discovered, validation
+      // must not delay the initial WebSocket result.
+      rawStreams = await withTimeout(
+        Promise.resolve().then(() => p.extract(type, tmdbId, season, episode)),
+        p.timeout ?? PROVIDER_TIMEOUT,
+      );
+      rawStreams = Array.isArray(rawStreams) ? rawStreams : [];
+      discoveredAt = Date.now();
+
+      console.log("[provider:extract]", JSON.stringify({
+        type, tmdbId: String(tmdbId), provider: p.id,
+        count: rawStreams.length,
+        discoveryMs: discoveredAt - resolverStartedAt,
+      }));
+
+      if (onResolverDiscovered) {
+        try {
+          onResolverDiscovered({
+            resolverId: p.id,
+            resolverName: p.name || p.id,
+            streams: rawStreams,
+            timing: {
+              resolverStartedAt: new Date(resolverStartedAt).toISOString(),
+              discoveredAt: new Date(discoveredAt).toISOString(),
+              discoveryMs: discoveredAt - resolverStartedAt,
+            },
+          });
+        } catch (error) {
+          console.log("[provider:discovery-callback-error]", error.message);
+        }
+      }
+
+      const validationStartedAt = Date.now();
+      await Promise.all(rawStreams.map(async (stream, streamIndex) => {
+        const expanded = type === "movie" ? await expandMovieHls(stream) : [stream];
+        // Validate the master path once (including a real segment), then expose
+        // any discovered quality variants without repeating the same full walk.
+        const hasVariants = type === "movie" && expanded.length > 1;
+        const alive = await isAlive(stream);
+        const accepted = alive
+          ? expanded
+          : hasVariants
+            ? (await Promise.all(expanded.slice(1).map(async (variant) =>
+                (await isAlive(variant)) ? variant : null
+              ))).filter(Boolean)
+            : [];
+
+        if (accepted.length) {
+          slots[i][streamIndex] = accepted;
+          onLive();
+        } else if (!alive) {
+          console.log("[provider:validation-failed]", JSON.stringify({
+            type, tmdbId: String(tmdbId), provider: p.id, url: stream.url,
+            streamType: stream.type, quality: stream.quality || null,
           }));
-        })
-        .catch((e) => console.log("[provider:extract-error]", JSON.stringify({
-          type, tmdbId: String(tmdbId), provider: p.id, error: e.message
-        }))),
-      p.timeout ?? PROVIDER_TIMEOUT,
-    ).then(() => {
+        }
+      }));
+
+      const validationFinishedAt = Date.now();
       if (onResolverSettled) {
         try {
           onResolverSettled({
             resolverId: p.id,
             resolverName: p.name || p.id,
             streams: slots[i].flatMap((group) => group || []),
+            timing: {
+              resolverStartedAt: new Date(resolverStartedAt).toISOString(),
+              discoveredAt: discoveredAt ? new Date(discoveredAt).toISOString() : null,
+              validatedAt: new Date(validationFinishedAt).toISOString(),
+              discoveryMs: discoveredAt ? discoveredAt - resolverStartedAt : null,
+              validationMs: validationFinishedAt - validationStartedAt,
+              totalMs: validationFinishedAt - resolverStartedAt,
+            },
           });
         } catch (error) {
           console.log("[provider:result-callback-error]", error.message);
         }
       }
-    }),
-  );
+    } catch (error) {
+      console.log("[provider:extract-error]", JSON.stringify({
+        type, tmdbId: String(tmdbId), provider: p.id, error: error.message,
+      }));
+      if (onResolverSettled) {
+        try {
+          onResolverSettled({
+            resolverId: p.id,
+            resolverName: p.name || p.id,
+            streams: slots[i].flatMap((group) => group || []),
+            timing: {
+              resolverStartedAt: new Date(resolverStartedAt).toISOString(),
+              discoveredAt: discoveredAt ? new Date(discoveredAt).toISOString() : null,
+              validatedAt: new Date().toISOString(),
+              discoveryMs: discoveredAt ? discoveredAt - resolverStartedAt : null,
+              validationMs: null,
+              totalMs: Date.now() - resolverStartedAt,
+              error: String(error.message || "Resolver failed").slice(0, 300),
+            },
+          });
+        } catch (callbackError) {
+          console.log("[provider:result-callback-error]", callbackError.message);
+        }
+      }
+    }
+  })());
 
   const collect = () => slots.flatMap((s) => s.flatMap((group) => group || []));
   if (onSettled) Promise.all(pending).then(() => onSettled(collect()));
@@ -413,5 +467,4 @@ export async function scrapeAll(type, tmdbId, season, episode, tasks = PROVIDERS
 
   return collect();
 }
-
 export { PROVIDERS };
