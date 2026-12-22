@@ -41,6 +41,7 @@ export function attachStreamWebSocket(server) {
         return true;
       };
       const tasks = [...PROVIDERS, ...pstreamTasks(type)];
+      let discoveredResolvers = 0;
       let completedResolvers = 0;
       let successfulResolvers = 0;
       let totalStreams = 0;
@@ -56,22 +57,35 @@ export function attachStreamWebSocket(server) {
           await scrapeAll(
             type, String(tmdbId), season, episode, tasks,
             () => {},
-            ({ resolverId, resolverName, streams: resolverStreams }) => {
+            ({ resolverId, resolverName, streams: resolverStreams, timing }) => {
               completedResolvers += 1;
               if (resolverStreams.length) successfulResolvers += 1;
               totalStreams += resolverStreams.length;
-              send("resolver_result", {
+              send("resolver_validated", {
                 resolverId, resolverName,
                 sequence: completedResolvers,
                 completedResolvers,
                 totalResolvers: tasks.length,
                 streams: withResolverProxyUrls(resolverStreams, req),
+                timing,
               });
             },
             true,
+            ({ resolverId, resolverName, streams: discoveredStreams, timing }) => {
+              discoveredResolvers += 1;
+              send("resolver_discovered", {
+                resolverId, resolverName,
+                sequence: discoveredResolvers,
+                discoveredResolvers,
+                totalResolvers: tasks.length,
+                streams: withResolverProxyUrls(discoveredStreams, req),
+                timing,
+              });
+            },
           );
           if (connected) send("complete", {
             totalResolvers: tasks.length,
+            discoveredResolvers,
             completedResolvers,
             successfulResolvers,
             totalStreams,
