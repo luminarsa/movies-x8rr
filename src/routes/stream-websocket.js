@@ -1,11 +1,11 @@
 import { WebSocketServer, WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
-import { PROVIDERS, scrapeAll } from "./providers.js";
-import { pstreamTasks } from "./pstream.js";
-import { withResolverProxyUrls } from "./proxy-url.js";
+import { PROVIDERS, scrapeAll } from "../providers.js";
+import { pstreamTasks } from "../pstream.js";
+import { withResolverProxyUrls } from "../proxy-url.js";
 
 function positiveInteger(value) {
-  if (!/^\\d+$/.test(String(value || ""))) return null;
+  if (!/^\d+$/.test(String(value || ""))) return null;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
@@ -16,8 +16,8 @@ export function attachStreamWebSocket(server) {
     let url;
     try { url = new URL(req.url, `http://${req.headers.host || "localhost"}`); }
     catch { socket.destroy(); return; }
-    const movie = url.pathname.match(/^\\/api\\/ws\\/stream\\/movie\\/(\\d+)$/);
-    const tv = url.pathname.match(/^\\/api\\/ws\\/stream\\/tv\\/(\\d+)\\/(\\d+)\\/(\\d+)$/);
+    const movie = url.pathname.match(/^\/api\/ws\/stream\/movie\/(\d+)$/);
+    const tv = url.pathname.match(/^\/api\/ws\/stream\/tv\/(\d+)\/(\d+)\/(\d+)$/);
     if (!movie && !tv) { socket.destroy(); return; }
 
     const match = movie || tv;
@@ -25,7 +25,7 @@ export function attachStreamWebSocket(server) {
     const season = tv ? positiveInteger(match[2]) : null;
     const episode = tv ? positiveInteger(match[3]) : null;
     if (!tmdbId || (tv && (!season || !episode))) {
-      socket.write("HTTP/1.1 400 Bad Request\\r\\nConnection: close\\r\\n\\r\\n");
+      socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
     }
